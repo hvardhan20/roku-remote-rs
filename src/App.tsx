@@ -28,6 +28,8 @@ function App() {
     () => localStorage.getItem(IP_STORAGE_KEY) ?? "",
   );
   const [status, setStatus] = useState<string | null>(null);
+  const [found, setFound] = useState<string[]>([]);
+  const [discovering, setDiscovering] = useState(false);
 
   useEffect(() => {
     localStorage.setItem(IP_STORAGE_KEY, ip);
@@ -46,14 +48,60 @@ function App() {
     }
   }
 
+  async function discover() {
+    setDiscovering(true);
+    setStatus(null);
+    setFound([]);
+    try {
+      const ips = await invoke<string[]>("discover_rokus");
+      if (ips.length === 0) {
+        setStatus("No Roku found on network");
+      } else if (ips.length === 1) {
+        setIp(ips[0]);
+      } else {
+        setFound(ips);
+      }
+    } catch (err) {
+      setStatus(String(err));
+    } finally {
+      setDiscovering(false);
+    }
+  }
+
   return (
     <main className="min-h-screen bg-neutral-950 text-neutral-100 flex flex-col items-center gap-6 p-6">
-      <input
-        value={ip}
-        onChange={(e) => setIp(e.currentTarget.value)}
-        placeholder="Roku IP address"
-        className="w-full rounded-lg bg-neutral-900 border border-neutral-700 px-3 py-2 text-center text-sm"
-      />
+      <div className="w-full flex gap-2">
+        <input
+          value={ip}
+          onChange={(e) => setIp(e.currentTarget.value)}
+          placeholder="Roku IP address"
+          className="flex-1 rounded-lg bg-neutral-900 border border-neutral-700 px-3 py-2 text-center text-sm"
+        />
+        <button
+          onClick={discover}
+          disabled={discovering}
+          className="rounded-lg bg-neutral-800 px-3 py-2 text-sm disabled:opacity-50"
+        >
+          {discovering ? "…" : "Find"}
+        </button>
+      </div>
+
+      {found.length > 1 && (
+        <div className="w-full flex flex-col gap-1 -mt-4">
+          {found.map((candidate) => (
+            <button
+              key={candidate}
+              onClick={() => {
+                setIp(candidate);
+                setFound([]);
+              }}
+              className="w-full rounded-lg bg-neutral-900 border border-neutral-700 px-3 py-2 text-sm text-left"
+            >
+              {candidate}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="flex gap-4">
         <Button label="Power" onClick={() => press("PowerOff")} className="w-20 h-10 text-sm" />
