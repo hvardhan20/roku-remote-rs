@@ -1,8 +1,19 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { useGamepad } from "./useGamepad";
 import "./App.css";
 
 const IP_STORAGE_KEY = "roku-remote:ip";
+
+// Roku channel/app IDs — fixed per publisher, found via GET /query/apps on a real device.
+const APPS = [
+  { label: "Netflix", id: "12" },
+  { label: "YouTube", id: "837" },
+  { label: "Prime Video", id: "13" },
+  { label: "Disney+", id: "291097" },
+  { label: "Hulu", id: "2285" },
+  { label: "Spotify", id: "19977" },
+] as const;
 
 function Button({
   label,
@@ -35,17 +46,50 @@ function App() {
     localStorage.setItem(IP_STORAGE_KEY, ip);
   }, [ip]);
 
-  async function press(key: string) {
+  // On connect failure, Roku's IP may have changed (DHCP). Re-discover and
+  // retry once against the single result before surfacing the original error.
+  async function withAutoDiscover(action: (targetIp: string) => Promise<void>) {
     if (!ip) {
       setStatus("Set Roku IP first");
       return;
     }
     try {
-      await invoke("roku_keypress", { ip, key });
+      await action(ip);
       setStatus(null);
+      return;
     } catch (err) {
+      setStatus("Lost connection, re-discovering…");
+      let candidates: string[] = [];
+      try {
+        candidates = await invoke<string[]>("discover_rokus");
+      } catch {
+        // ignore, fall through to original error
+      }
+      if (candidates.length === 1) {
+        try {
+          await action(candidates[0]);
+          setIp(candidates[0]);
+          setStatus(null);
+          return;
+        } catch (retryErr) {
+          setStatus(String(retryErr));
+          return;
+        }
+      }
       setStatus(String(err));
     }
+  }
+
+  async function press(key: string) {
+    await withAutoDiscover((targetIp) => invoke("roku_keypress", { ip: targetIp, key }));
+  }
+
+  const gamepad = useGamepad((key) => {
+    void press(key);
+  });
+
+  async function launch(appId: string) {
+    await withAutoDiscover((targetIp) => invoke("roku_launch_app", { ip: targetIp, appId }));
   }
 
   async function discover() {
@@ -141,6 +185,21 @@ function App() {
         <Button label="Mute" onClick={() => press("VolumeMute")} className="w-16 h-10 text-sm" />
         <Button label="Vol +" onClick={() => press("VolumeUp")} className="w-16 h-10 text-sm" />
       </div>
+
+      <div className="w-full grid grid-cols-3 gap-2">
+        {APPS.map((app) => (
+          <Button
+            key={app.id}
+            label={app.label}
+            onClick={() => launch(app.id)}
+            className="w-full h-10 text-xs"
+          />
+        ))}
+      </div>
+
+      <p className="text-xs text-neutral-500 text-center">
+        {gamepad ? `🎮 ${gamepad}` : "🎮 Press a button on your controller to connect"}
+      </p>
 
       {status && <p className="text-sm text-red-400">{status}</p>}
     </main>
